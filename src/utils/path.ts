@@ -27,16 +27,24 @@ export function getEnvWithBrewPath(): NodeJS.ProcessEnv {
     '/home/linuxbrew/.linuxbrew/bin', // Linux (if applicable)
   ];
 
-  // Add brew paths to PATH if they're not already there
-  // Iterate in reverse to maintain priority order (first in array should be first in PATH)
-  const pathArray = currentPath.split(':');
-  const newPathArray = [...pathArray];
+  // Split current PATH and filter out empty segments (handles '', '::', leading/trailing ':')
+  const pathArray = currentPath.split(':').filter((p) => p !== '');
 
-  for (let i = brewPaths.length - 1; i >= 0; i--) {
-    const brewPath = brewPaths[i];
-    if (!newPathArray.includes(brewPath)) {
-      newPathArray.unshift(brewPath); // Add to beginning
-    }
+  // Normalize brew paths already present in PATH by stripping trailing slashes,
+  // so '/opt/homebrew/bin/' and '/opt/homebrew/bin' are treated as duplicates.
+  const normalizedExisting = new Set(
+    pathArray.map((p) => p.replace(/\/+$/, ''))
+  );
+
+  // Build the list of brew paths that still need to be prepended
+  const missingBrewPaths = brewPaths.filter(
+    (bp) => !normalizedExisting.has(bp)
+  );
+
+  // Prepend missing brew paths (iterate in reverse + unshift keeps array order)
+  const newPathArray = [...pathArray];
+  for (let i = missingBrewPaths.length - 1; i >= 0; i--) {
+    newPathArray.unshift(missingBrewPaths[i]);
   }
 
   env.PATH = newPathArray.join(':');

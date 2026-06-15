@@ -88,6 +88,66 @@ describe('path utilities', () => {
       expect(homebrewCount).toBe(1);
     });
 
+    it('should handle PATH that is an empty string', () => {
+      process.env.PATH = '';
+      const env = getEnvWithBrewPath();
+
+      expect(env.PATH).toBeDefined();
+      expect(env.PATH).not.toBe('');
+      // Must not start or end with a colon, and must not contain empty segments
+      expect(env.PATH).not.toMatch(/^:/);
+      expect(env.PATH).not.toMatch(/:$/);
+      expect(env.PATH).not.toContain('::');
+
+      const paths = env.PATH!.split(':');
+      expect(paths.every((p) => p !== '')).toBe(true);
+      expect(paths).toContain('/opt/homebrew/bin');
+      expect(paths).toContain('/usr/local/bin');
+    });
+
+    it('should handle PATH with only colons', () => {
+      process.env.PATH = ':::';
+      const env = getEnvWithBrewPath();
+
+      expect(env.PATH).not.toMatch(/^:/);
+      expect(env.PATH).not.toMatch(/:$/);
+      expect(env.PATH).not.toContain('::');
+
+      const paths = env.PATH!.split(':');
+      expect(paths.every((p) => p !== '')).toBe(true);
+      expect(paths).toContain('/opt/homebrew/bin');
+    });
+
+    it('should deduplicate brew paths with trailing slashes', () => {
+      process.env.PATH = '/opt/homebrew/bin/:/usr/local/bin/:/usr/bin';
+      const env = getEnvWithBrewPath();
+
+      const paths = env.PATH!.split(':');
+
+      // '/opt/homebrew/bin' and '/opt/homebrew/bin/' should be treated as the same path;
+      // the original trailing-slash entry stays, no duplicate is prepended
+      const homebrewBinCount = paths.filter(
+        (p) => p === '/opt/homebrew/bin' || p === '/opt/homebrew/bin/'
+      ).length;
+      expect(homebrewBinCount).toBe(1);
+
+      const localBinCount = paths.filter(
+        (p) => p === '/usr/local/bin' || p === '/usr/local/bin/'
+      ).length;
+      expect(localBinCount).toBe(1);
+
+      // Final PATH must not end with a colon
+      expect(env.PATH).not.toMatch(/:$/);
+    });
+
+    it('should not end PATH with a trailing colon when original PATH has one', () => {
+      process.env.PATH = '/usr/bin:/bin:';
+      const env = getEnvWithBrewPath();
+
+      expect(env.PATH).not.toMatch(/:$/);
+      expect(env.PATH).not.toContain('::');
+    });
+
     it('should not modify original process.env', () => {
       const originalPath = process.env.PATH;
       getEnvWithBrewPath();
