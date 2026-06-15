@@ -149,6 +149,54 @@ describe('cache utilities', () => {
       expect(result).toBeNull();
     });
 
+    it('should return null if cache apps field is null', async () => {
+      const mockDateNow = jest.spyOn(Date, 'now').mockReturnValue(1234567890);
+      const cacheData = {
+        timestamp: 1234567890 - 1000,
+        apps: null,
+      };
+
+      mockReadFile.mockResolvedValue(JSON.stringify(cacheData));
+
+      const result = await loadFromCache();
+
+      expect(result).toBeNull();
+
+      mockDateNow.mockRestore();
+    });
+
+    it('should return null if cache apps field is not an array', async () => {
+      const mockDateNow = jest.spyOn(Date, 'now').mockReturnValue(1234567890);
+      const cacheData = {
+        timestamp: 1234567890 - 1000,
+        apps: { name: 'not-an-array' },
+      };
+
+      mockReadFile.mockResolvedValue(JSON.stringify(cacheData));
+
+      const result = await loadFromCache();
+
+      expect(result).toBeNull();
+
+      mockDateNow.mockRestore();
+    });
+
+    it('should return empty array when cache apps is empty array', async () => {
+      const mockDateNow = jest.spyOn(Date, 'now').mockReturnValue(1234567890);
+      const cacheData = {
+        timestamp: 1234567890 - 1000,
+        apps: [],
+      };
+
+      mockReadFile.mockResolvedValue(JSON.stringify(cacheData));
+
+      const result = await loadFromCache();
+
+      expect(result).toEqual([]);
+
+      mockDateNow.mockRestore();
+    });
+
     it('should handle file read errors gracefully', async () => {
       mockReadFile.mockRejectedValue(new Error('File read error'));
 

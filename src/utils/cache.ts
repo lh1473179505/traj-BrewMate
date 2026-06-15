@@ -24,7 +24,7 @@ export async function loadFromCache(): Promise<App[] | null> {
     const cache: CacheData = JSON.parse(cacheContent);
     const age = Date.now() - cache.timestamp;
 
-    if (age < CACHE_DURATION) {
+    if (age < CACHE_DURATION && Array.isArray(cache.apps)) {
       return cache.apps;
     }
   } catch (e) {
