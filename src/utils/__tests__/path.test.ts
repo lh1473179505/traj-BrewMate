@@ -103,6 +103,54 @@ describe('path utilities', () => {
       expect(env1.PATH).toBe(env2.PATH);
     });
 
+    it('should produce no empty segments when PATH is empty', () => {
+      process.env.PATH = '';
+      const env = getEnvWithBrewPath();
+
+      // No empty segments (no leading/trailing/consecutive colons)
+      const paths = env.PATH!.split(':');
+      expect(paths.every((p) => p.length > 0)).toBe(true);
+      expect(env.PATH).not.toMatch(/(^:|:$|::)/);
+
+      // Brew paths still present
+      expect(paths).toContain('/opt/homebrew/bin');
+      expect(paths).toContain('/usr/local/bin');
+    });
+
+    it('should produce no empty segments when PATH contains only colons', () => {
+      process.env.PATH = ':::';
+      const env = getEnvWithBrewPath();
+
+      const paths = env.PATH!.split(':');
+      expect(paths.every((p) => p.length > 0)).toBe(true);
+      expect(env.PATH).not.toMatch(/(^:|:$|::)/);
+    });
+
+    it('should produce no empty segments when PATH has consecutive colons', () => {
+      process.env.PATH = '/usr/bin::/bin';
+      const env = getEnvWithBrewPath();
+
+      const paths = env.PATH!.split(':');
+      expect(paths.every((p) => p.length > 0)).toBe(true);
+      expect(paths).toContain('/usr/bin');
+      expect(paths).toContain('/bin');
+    });
+
+    it('should deduplicate brew paths with trailing slashes', () => {
+      process.env.PATH = '/opt/homebrew/bin/:/usr/local/bin/:/usr/bin';
+      const env = getEnvWithBrewPath();
+
+      const paths = env.PATH!.split(':');
+      const homebrewCount = paths.filter((p) => p === '/opt/homebrew/bin').length;
+      const localCount = paths.filter((p) => p === '/usr/local/bin').length;
+
+      expect(homebrewCount).toBe(1);
+      expect(localCount).toBe(1);
+      // Trailing slashes should be stripped
+      expect(paths).not.toContain('/opt/homebrew/bin/');
+      expect(paths).not.toContain('/usr/local/bin/');
+    });
+
     it('should include all other environment variables', () => {
       process.env.CUSTOM_VAR = 'test-value';
       process.env.HOME = '/test/home';

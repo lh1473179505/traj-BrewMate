@@ -27,15 +27,29 @@ export function getEnvWithBrewPath(): NodeJS.ProcessEnv {
     '/home/linuxbrew/.linuxbrew/bin', // Linux (if applicable)
   ];
 
-  // Add brew paths to PATH if they're not already there
-  // Iterate in reverse to maintain priority order (first in array should be first in PATH)
-  const pathArray = currentPath.split(':');
-  const newPathArray = [...pathArray];
+  // Normalize a path segment: strip trailing slashes (keep bare '/' intact)
+  const normalize = (p: string): string =>
+    p.length > 1 ? p.replace(/\/+$/, '') : p;
 
+  // Split current PATH, drop empty segments, normalize, and deduplicate
+  const seen = new Set<string>();
+  const pathArray: string[] = [];
+  for (const raw of currentPath.split(':')) {
+    if (raw === '') continue;
+    const seg = normalize(raw);
+    if (seg === '' || seen.has(seg)) continue;
+    seen.add(seg);
+    pathArray.push(seg);
+  }
+
+  // Prepend brew paths in order, skipping those already present
+  // Iterate in reverse to maintain priority order (first in array should be first in PATH)
+  const newPathArray = [...pathArray];
   for (let i = brewPaths.length - 1; i >= 0; i--) {
     const brewPath = brewPaths[i];
-    if (!newPathArray.includes(brewPath)) {
-      newPathArray.unshift(brewPath); // Add to beginning
+    if (!seen.has(brewPath)) {
+      newPathArray.unshift(brewPath);
+      seen.add(brewPath);
     }
   }
 
