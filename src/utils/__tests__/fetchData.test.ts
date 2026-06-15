@@ -1,4 +1,5 @@
 import https from 'https';
+import zlib from 'zlib';
 import { fetchJSON } from '../fetchData';
 
 // Mock https module
@@ -15,7 +16,9 @@ describe('fetchData utilities', () => {
     it('should fetch and parse JSON successfully', (done) => {
       const mockData = { key: 'value', number: 123 };
       const mockResponse: any = {
+        statusCode: 200,
         headers: {},
+        resume: jest.fn(),
 
         on: jest.fn((event: string, callback: (data?: any) => void) => {
           if (event === 'data') {
@@ -57,7 +60,9 @@ describe('fetchData utilities', () => {
       let endCallback: (() => void) | null = null;
 
       const mockResponse: any = {
+        statusCode: 200,
         headers: {},
+        resume: jest.fn(),
 
         on: jest.fn((event: string, callback: (data?: any) => void) => {
           if (event === 'data') {
@@ -97,7 +102,9 @@ describe('fetchData utilities', () => {
 
     it('should reject on invalid JSON', (done) => {
       const mockResponse: any = {
+        statusCode: 200,
         headers: {},
+        resume: jest.fn(),
 
         on: jest.fn((event: string, callback: (data?: any) => void) => {
           if (event === 'data') {
@@ -152,7 +159,9 @@ describe('fetchData utilities', () => {
 
     it('should handle empty response', (done) => {
       const mockResponse: any = {
+        statusCode: 200,
         headers: {},
+        resume: jest.fn(),
 
         on: jest.fn((event: string, callback: (data?: any) => void) => {
           if (event === 'data') {
@@ -190,7 +199,9 @@ describe('fetchData utilities', () => {
         })),
       };
       const mockResponse: any = {
+        statusCode: 200,
         headers: {},
+        resume: jest.fn(),
 
         on: jest.fn((event: string, callback: (data?: any) => void) => {
           if (event === 'data') {
@@ -235,6 +246,7 @@ describe('fetchData utilities', () => {
       // Create a mock response factory
       const createMockResponse = () => {
         const mockResponse: any = {
+          statusCode: 200,
           headers: {},
 
           on: jest.fn((event: string, callback: (data?: any) => void) => {
@@ -278,5 +290,140 @@ describe('fetchData utilities', () => {
         })
         .catch(done);
     }, 10000); // Increase timeout for this test
+
+    it('should reject on non-2xx HTTP status codes (e.g. 404)', (done) => {
+      const mockResponse: any = {
+        statusCode: 404,
+        headers: {},
+        resume: jest.fn(),
+        on: jest.fn(() => mockResponse),
+      };
+
+      (mockHttps.get as jest.Mock).mockImplementation((url, options, callback) => {
+        const cb = typeof options === 'function' ? options : callback;
+        if (cb) {
+          setTimeout(() => cb(mockResponse), 0);
+        }
+        return mockResponse;
+      });
+
+      fetchJSON('https://example.com/missing')
+        .then(() => {
+          done(new Error('Should have rejected for 404'));
+        })
+        .catch((error: Error) => {
+          expect(error).toBeInstanceOf(Error);
+          expect(error.message).toMatch(/404/);
+          expect(mockResponse.resume).toHaveBeenCalled();
+          done();
+        });
+    });
+
+    it('should reject on server error status codes (e.g. 500)', (done) => {
+      const mockResponse: any = {
+        statusCode: 500,
+        headers: {},
+        resume: jest.fn(),
+        on: jest.fn(() => mockResponse),
+      };
+
+      (mockHttps.get as jest.Mock).mockImplementation((url, options, callback) => {
+        const cb = typeof options === 'function' ? options : callback;
+        if (cb) {
+          setTimeout(() => cb(mockResponse), 0);
+        }
+        return mockResponse;
+      });
+
+      fetchJSON('https://example.com/boom')
+        .then(() => {
+          done(new Error('Should have rejected for 500'));
+        })
+        .catch((error: Error) => {
+          expect(error).toBeInstanceOf(Error);
+          expect(error.message).toMatch(/500/);
+          done();
+        });
+    });
+
+    it('should decompress gzip response when content-encoding header is an array', (done) => {
+      const mockData = { compressed: true, algo: 'gzip' };
+      const compressed = zlib.gzipSync(Buffer.from(JSON.stringify(mockData)));
+
+      const mockResponse: any = {
+        statusCode: 200,
+        // Some runtimes surface this header as string[] rather than string
+        headers: { 'content-encoding': ['gzip'] },
+        resume: jest.fn(),
+
+        // res.pipe must forward data/end via the gunzip transform's real
+        // _transform path (write/end), not by emitting 'data' directly —
+        // otherwise the compressed bytes would bypass decompression.
+        pipe: jest.fn((dest: any) => {
+          process.nextTick(() => {
+            dest.write(compressed);
+            dest.end();
+          });
+          return dest;
+        }),
+
+        on: jest.fn((_event: string, _callback: (data?: any) => void) => {
+          return mockResponse;
+        }),
+      };
+
+      (mockHttps.get as jest.Mock).mockImplementation((url, options, callback) => {
+        const cb = typeof options === 'function' ? options : callback;
+        if (cb) {
+          setTimeout(() => cb(mockResponse), 0);
+        }
+        return mockResponse;
+      });
+
+      fetchJSON('https://example.com/gzip-array')
+        .then((result) => {
+          expect(result).toEqual(mockData);
+          done();
+        })
+        .catch(done);
+    });
+
+    it('should decompress br response when content-encoding header is a string', (done) => {
+      const mockData = { compressed: true, algo: 'br' };
+      const compressed = zlib.brotliCompressSync(Buffer.from(JSON.stringify(mockData)));
+
+      const mockResponse: any = {
+        statusCode: 200,
+        headers: { 'content-encoding': 'br' },
+        resume: jest.fn(),
+
+        pipe: jest.fn((dest: any) => {
+          process.nextTick(() => {
+            dest.write(compressed);
+            dest.end();
+          });
+          return dest;
+        }),
+
+        on: jest.fn((_event: string, _callback: (data?: any) => void) => {
+          return mockResponse;
+        }),
+      };
+
+      (mockHttps.get as jest.Mock).mockImplementation((url, options, callback) => {
+        const cb = typeof options === 'function' ? options : callback;
+        if (cb) {
+          setTimeout(() => cb(mockResponse), 0);
+        }
+        return mockResponse;
+      });
+
+      fetchJSON('https://example.com/br-string')
+        .then((result) => {
+          expect(result).toEqual(mockData);
+          done();
+        })
+        .catch(done);
+    });
   });
 });
