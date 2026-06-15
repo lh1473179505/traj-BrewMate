@@ -1,4 +1,4 @@
-import { getInstalledApps, getOutdatedApps, getCacheSize } from '../brew';
+import { getInstalledApps, getOutdatedApps, getCacheSize, getAppDetails } from '../brew';
 import { getEnvWithBrewPath } from '../path';
 import { exec } from 'child_process';
 import { promisify } from 'util';
@@ -6,6 +6,7 @@ import { promisify } from 'util';
 // Mock child_process module
 jest.mock('child_process', () => ({
   exec: jest.fn(),
+  execFile: jest.fn(),
 }));
 
 jest.mock('../path');
@@ -306,6 +307,84 @@ describe('brew utilities', () => {
       mockExecAsync.mockRejectedValueOnce(new Error('brew failed'));
       const result = await getOutdatedApps();
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('getAppDetails', () => {
+    it('should return cask details for a normal package name', async () => {
+      const caskData = { casks: [{ token: 'google-chrome', name: ['Google Chrome'] }], formulae: [] };
+      mockExecAsync.mockResolvedValueOnce({ stdout: JSON.stringify(caskData), stderr: '' });
+
+      const result = await getAppDetails('google-chrome', 'cask');
+
+      expect(result).toEqual(caskData.casks[0]);
+      expect(mockExecAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'google-chrome'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should return formula details for a normal package name', async () => {
+      const formulaData = { formulae: [{ name: 'node', versions: { stable: '21.0.0' } }], casks: [] };
+      mockExecAsync.mockResolvedValueOnce({ stdout: JSON.stringify(formulaData), stderr: '' });
+
+      const result = await getAppDetails('node', 'formula');
+
+      expect(result).toEqual(formulaData.formulae[0]);
+      expect(mockExecAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--formula', '--json=v2', 'node'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should pass name with spaces as a single array element, not split by shell', async () => {
+      const caskData = { casks: [{ token: 'my app' }], formulae: [] };
+      mockExecAsync.mockResolvedValueOnce({ stdout: JSON.stringify(caskData), stderr: '' });
+
+      await getAppDetails('my app', 'cask');
+
+      // The name must be a single element in the args array, proving no shell splitting
+      expect(mockExecAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'my app'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should pass name with semicolons as a single array element, preventing command injection', async () => {
+      const maliciousName = 'foo; rm -rf /';
+      mockExecAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [{ token: maliciousName }], formulae: [] }),
+        stderr: '',
+      });
+
+      await getAppDetails(maliciousName, 'cask');
+
+      // The entire malicious string must be a single argument, not interpreted by a shell
+      expect(mockExecAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'foo; rm -rf /'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should return null when no data is found', async () => {
+      mockExecAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [] }),
+        stderr: '',
+      });
+
+      const result = await getAppDetails('nonexistent', 'cask');
+      expect(result).toBeNull();
+    });
+
+    it('should return null on execution error', async () => {
+      mockExecAsync.mockRejectedValueOnce(new Error('brew command failed'));
+
+      const result = await getAppDetails('anything', 'formula');
+      expect(result).toBeNull();
     });
   });
 });
