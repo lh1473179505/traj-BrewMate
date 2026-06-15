@@ -106,13 +106,10 @@ export class SoftwareManager {
       });
     }
 
-    // Pagination
-    if (offset !== undefined) {
-      results = results.slice(offset);
-    }
-    if (limit !== undefined) {
-      results = results.slice(0, limit);
-    }
+    // Pagination — clamp negatives to 0 so Array.slice never sees negative indices
+    const safeOffset = offset !== undefined ? Math.max(0, offset) : 0;
+    const safeLimit = limit !== undefined ? Math.max(0, limit) : results.length;
+    results = results.slice(safeOffset, safeOffset + safeLimit);
 
     return results;
   }
