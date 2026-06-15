@@ -12,10 +12,18 @@ export function fetchJSON(url: string): Promise<any> {
 
     https
       .get(url, options, (res) => {
+        const statusCode = res.statusCode ?? 0;
+        if (statusCode < 200 || statusCode >= 300) {
+          res.resume();
+          reject(new Error(`HTTP error ${statusCode}`));
+          return;
+        }
+
         let stream: import('stream').Readable = res;
 
         // Optimization: Handle decompression dynamically based on response headers
-        const encoding = res.headers['content-encoding'];
+        const rawEncoding = res.headers['content-encoding'];
+        const encoding = Array.isArray(rawEncoding) ? rawEncoding[0] : rawEncoding;
         if (encoding === 'gzip') {
           stream = res.pipe(zlib.createGunzip());
         } else if (encoding === 'deflate') {
