@@ -1,11 +1,12 @@
-import { getInstalledApps, getOutdatedApps, getCacheSize } from '../brew';
+import { getInstalledApps, getOutdatedApps, getCacheSize, getAppDetails } from '../brew';
 import { getEnvWithBrewPath } from '../path';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 
 // Mock child_process module
 jest.mock('child_process', () => ({
   exec: jest.fn(),
+  execFile: jest.fn(),
 }));
 
 jest.mock('../path');
@@ -18,23 +19,26 @@ jest.mock('fs', () => ({
   },
 }));
 
-// Mock util.promisify to return our mock function
-// Use a global variable to avoid hoisting issues
+// Mock util.promisify to return our mock functions
+// Use global variables to avoid hoisting issues
 jest.mock('util', () => {
   const actual = jest.requireActual('util');
-  // Create the mock function inside the factory
-  const mockFn = jest.fn();
-  // Store it globally so we can access it in tests
-  (global as any).__mockExecAsync = mockFn;
+  const mockExecFn = jest.fn();
+  const mockExecFileFn = jest.fn();
+  (global as any).__mockExecAsync = mockExecFn;
+  (global as any).__mockExecFileAsync = mockExecFileFn;
   return {
     ...actual,
-    promisify: jest.fn(() => mockFn),
+    promisify: jest.fn((fn: any) => {
+      if (fn === require('child_process').execFile) return mockExecFileFn;
+      return mockExecFn;
+    }),
   };
 });
 
-// Access the mock function from the global store
-// The factory sets this during hoisting, so it should be available
+// Access the mock functions from the global store
 const mockExecAsync: jest.Mock = (global as any).__mockExecAsync || jest.fn();
+const mockExecFileAsync: jest.Mock = (global as any).__mockExecFileAsync || jest.fn();
 
 describe('brew utilities', () => {
   const mockGetEnvWithBrewPath = getEnvWithBrewPath as jest.MockedFunction<
@@ -44,6 +48,7 @@ describe('brew utilities', () => {
   beforeEach(() => {
     // Reset the mock to clear any chained return values from previous tests
     mockExecAsync.mockReset();
+    mockExecFileAsync.mockReset();
     jest.clearAllMocks();
     mockGetEnvWithBrewPath.mockReturnValue({
       ...process.env,
@@ -306,6 +311,126 @@ describe('brew utilities', () => {
       mockExecAsync.mockRejectedValueOnce(new Error('brew failed'));
       const result = await getOutdatedApps();
       expect(result).toEqual([]);
+    });
+  });
+
+  describe('getAppDetails', () => {
+    it('should return cask details for a normal name', async () => {
+      const caskData = { name: 'google-chrome', desc: 'Web browser' };
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [caskData], formulae: [] }),
+        stderr: '',
+      });
+
+      const result = await getAppDetails('google-chrome', 'cask');
+
+      expect(result).toEqual(caskData);
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'google-chrome'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should return formula details for a normal name', async () => {
+      const formulaData = { name: 'sqlite', desc: 'SQL database' };
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [formulaData] }),
+        stderr: '',
+      });
+
+      const result = await getAppDetails('sqlite', 'formula');
+
+      expect(result).toEqual(formulaData);
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--formula', '--json=v2', 'sqlite'],
+        expect.objectContaining({ env: expect.any(Object) })
+      );
+    });
+
+    it('should not split commands when appName contains spaces', async () => {
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [{ name: 'my app' }], formulae: [] }),
+        stderr: '',
+      });
+
+      await getAppDetails('my app with spaces', 'cask');
+
+      // execFile receives appName as a single argument array element, not split by shell
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'my app with spaces'],
+        expect.any(Object)
+      );
+      // Verify no shell exec was used (execAsync is the shell-based one)
+      expect(mockExecAsync).not.toHaveBeenCalled();
+    });
+
+    it('should not allow shell injection via semicolons in appName', async () => {
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [] }),
+        stderr: '',
+      });
+
+      await getAppDetails('foo; rm -rf /', 'cask');
+
+      // The malicious string is passed as a single argument, not interpreted by shell
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', 'foo; rm -rf /'],
+        expect.any(Object)
+      );
+      expect(mockExecAsync).not.toHaveBeenCalled();
+    });
+
+    it('should not allow shell injection via backticks in appName', async () => {
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [] }),
+        stderr: '',
+      });
+
+      await getAppDetails('`whoami`', 'formula');
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--formula', '--json=v2', '`whoami`'],
+        expect.any(Object)
+      );
+      expect(mockExecAsync).not.toHaveBeenCalled();
+    });
+
+    it('should not allow shell injection via $() in appName', async () => {
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [] }),
+        stderr: '',
+      });
+
+      await getAppDetails('$(malicious-cmd)', 'cask');
+
+      expect(mockExecFileAsync).toHaveBeenCalledWith(
+        'brew',
+        ['info', '--cask', '--json=v2', '$(malicious-cmd)'],
+        expect.any(Object)
+      );
+      expect(mockExecAsync).not.toHaveBeenCalled();
+    });
+
+    it('should return null when cask data is empty', async () => {
+      mockExecFileAsync.mockResolvedValueOnce({
+        stdout: JSON.stringify({ casks: [], formulae: [] }),
+        stderr: '',
+      });
+
+      const result = await getAppDetails('nonexistent-app', 'cask');
+      expect(result).toBeNull();
+    });
+
+    it('should return null on error', async () => {
+      mockExecFileAsync.mockRejectedValueOnce(new Error('brew info failed'));
+
+      const result = await getAppDetails('some-app', 'cask');
+      expect(result).toBeNull();
     });
   });
 });

@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import { promisify } from 'util';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -6,6 +6,7 @@ import { InstalledApp, OutdatedApp } from '../types';
 import { getEnvWithBrewPath } from './path';
 
 const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 // Optimization: Parallelize file stat and directory traversal to significantly reduce I/O waiting time.
 // Uses chunking (concurrency limit) to avoid EMFILE (too many open files) errors on large directories.
@@ -127,11 +128,10 @@ export async function getInstalledApps(): Promise<InstalledApp[]> {
 export async function getAppDetails(appName: string, type: 'cask' | 'formula'): Promise<any> {
   try {
     const env = getEnvWithBrewPath();
-    const command =
-      type === 'cask'
-        ? `brew info --cask --json=v2 ${appName}`
-        : `brew info --formula --json=v2 ${appName}`;
-    const { stdout } = await execAsync(command, { env });
+    const args = type === 'cask'
+      ? ['info', '--cask', '--json=v2', appName]
+      : ['info', '--formula', '--json=v2', appName];
+    const { stdout } = await execFileAsync('brew', args, { env });
     const data = JSON.parse(stdout);
 
     if (type === 'cask' && data.casks && data.casks.length > 0) {
