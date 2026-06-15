@@ -106,12 +106,13 @@ export class SoftwareManager {
       });
     }
 
-    // Pagination
+    // Pagination – clamp negative values to 0 so JS negative-index
+    // semantics in Array.slice don't silently corrupt the result set.
     if (offset !== undefined) {
-      results = results.slice(offset);
+      results = results.slice(Math.max(0, offset));
     }
     if (limit !== undefined) {
-      results = results.slice(0, limit);
+      results = results.slice(0, Math.max(0, limit));
     }
 
     return results;
